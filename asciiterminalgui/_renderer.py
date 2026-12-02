@@ -1,6 +1,7 @@
 """ANSI/ASCII renderer for the terminal menu UI — centred and flicker-free."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 
@@ -48,11 +49,12 @@ class MenuRenderer:
     """
 
     # ANSI sequences
-    _CLEAR_ALL    = "\033[3J"   # erase display **and** scrollback buffer
-    _CURSOR_HOME  = "\033[H"    # move cursor to (1, 1)
-    _HIDE_CURSOR  = "\033[?25l"
-    _SHOW_CURSOR  = "\033[?25h"
-    _MOVE_CURSOR  = "\033[{row};{col}H"  # template — formatted at runtime
+    _CLEAR_SCROLLBACK = "\033[3J"  # erase scrollback (iTerm2, Windows Terminal)
+    _CLEAR_SCREEN     = "\033[2J"  # erase visible display
+    _CURSOR_HOME      = "\033[H"   # move cursor to (1, 1)
+    _HIDE_CURSOR      = "\033[?25l"
+    _SHOW_CURSOR      = "\033[?25h"
+    _MOVE_CURSOR      = "\033[{row};{col}H"  # template — formatted at runtime
 
     def __init__(self, theme: MenuTheme) -> None:
         self.theme = theme
@@ -73,9 +75,6 @@ class MenuRenderer:
         Returns:
             None
         """
-        self._full_clear()
-        self._hide_cursor()
-
         term_w, term_h = self._terminal_size()
         content_w = min(term_w - 4, 70)
         content_h = min(term_h - 6, len(page.entries) + 8)
@@ -89,13 +88,19 @@ class MenuRenderer:
         start_row = max(1, (term_h - frame_h) // 2 + 1)
         start_col = max(1, (term_w - frame_w) // 2 + 1)
 
-        buffer_parts: list[str] = []
-        for idx, line in enumerate(frame_lines):
-            row = start_row + idx
-            col = start_col
-            buffer_parts.append(f"\033[{row};{col}H{line}")
+        # The cursor is hidden before anything else is drawn (no flicker),
+        # and the clear travels in the same write as the frame.
+        prefix = self._HIDE_CURSOR
+        if sys.stdout.isatty():
+            prefix += self._CLEAR_SCROLLBACK + self._CLEAR_SCREEN + self._CURSOR_HOME
+        else:
+            # Non-TTY outputs (e.g. IDE consoles): fall back to the OS call.
+            os.system("cls" if sys.platform == "win32" else "clear")
 
-        sys.stdout.write("".join(buffer_parts))
+        sys.stdout.write(prefix + "".join(
+            self._MOVE_CURSOR.format(row=start_row + idx, col=start_col) + line
+            for idx, line in enumerate(frame_lines)
+        ))
         sys.stdout.flush()
 
     def restore_cursor(self) -> None:
@@ -104,7 +109,8 @@ class MenuRenderer:
         Returns:
             None
         """
-        self._show_cursor()
+        sys.stdout.write(self._SHOW_CURSOR)
+        sys.stdout.flush()
 
     # ------------------------------------------------------------------
     # Frame construction
@@ -131,64 +137,32 @@ class MenuRenderer:
         """
         t = self.theme
         h_line = BoxChars.HORIZONTAL * (width + 2)
-        lines: list[str] = []
+        side = f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
 
-        # Top border
-        lines.append(
-            f"{t.theme_color}{BoxChars.TOP_LEFT}{h_line}"
-            f"{BoxChars.TOP_RIGHT}{Styles.RESET}"
-        )
+        def rule(left: str, right: str) -> str:
+            return f"{t.theme_color}{left}{h_line}{right}{Styles.RESET}"
 
-        # Title row
-        title = page.title.center(width)
-        lines.append(
-            f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET} "
-            f"{Styles.BOLD}{title}{Styles.RESET} "
-            f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-        )
-
-        # Divider
-        lines.append(
-            f"{t.theme_color}"
-            f"{BoxChars.T_RIGHT}{h_line}{BoxChars.T_LEFT}"
-            f"{Styles.RESET}"
-        )
+        lines: list[str] = [
+            rule(BoxChars.TOP_LEFT, BoxChars.TOP_RIGHT),
+            f"{side} {Styles.BOLD}{page.title.center(width)}{Styles.RESET} {side}",
+            rule(BoxChars.T_RIGHT, BoxChars.T_LEFT),
+        ]
 
         # Entry rows
         for idx, entry in enumerate(page.entries):
-            label = entry.label[: width].ljust(width)
-            is_selected = idx == page.selected_index
-            dim_prefix = Styles.DIM if not entry.enabled else ""
-
-            if is_selected:
-                row = (
-                    f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-                    f"{t.selected_bg}{t.selected_fg} {label} {Styles.RESET}"
-                    f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-                )
+            label = entry.label[:width].ljust(width)
+            if idx == page.selected_index:
+                body = f"{t.selected_bg}{t.selected_fg} {label} {Styles.RESET}"
             else:
-                row = (
-                    f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-                    f" {dim_prefix}{label}{Styles.RESET} "
-                    f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-                )
-            lines.append(row)
+                dim_prefix = "" if entry.enabled else Styles.DIM
+                body = f" {dim_prefix}{label}{Styles.RESET} "
+            lines.append(f"{side}{body}{side}")
 
         # Padding rows to reach desired height
         padding_rows = max(0, height - len(page.entries) - 5)
-        empty_row = (
-            f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-            f" {' ' * width} "
-            f"{t.theme_color}{BoxChars.VERTICAL}{Styles.RESET}"
-        )
-        lines.extend([empty_row] * padding_rows)
+        lines.extend([f"{side} {' ' * width} {side}"] * padding_rows)
 
-        # Bottom border
-        lines.append(
-            f"{t.theme_color}"
-            f"{BoxChars.BOTTOM_LEFT}{h_line}{BoxChars.BOTTOM_RIGHT}"
-            f"{Styles.RESET}"
-        )
+        lines.append(rule(BoxChars.BOTTOM_LEFT, BoxChars.BOTTOM_RIGHT))
 
         # Navigation hint (centred beneath the box)
         hint = "↑↓ Navigate  Enter Select  Esc Back"
@@ -212,46 +186,3 @@ class MenuRenderer:
             max(size.columns, self.theme.min_width),
             max(size.lines, self.theme.min_height),
         )
-
-    @staticmethod
-    def _full_clear() -> None:
-        """Erase the terminal display and the scrollback buffer.
-
-        Sequence order matters:
-          1. ``\\033[?25l`` — hide cursor before any write (no flicker)
-          2. ``\\033[3J``   — erase scrollback buffer (iTerm2, Windows Terminal)
-          3. ``\\033[2J``   — erase visible display
-          4. ``\\033[H``    — move cursor to (1,1)
-
-        On non-TTY outputs (e.g. IDE consoles) falls back to the OS
-        ``cls`` / ``clear`` system call.
-
-        Returns:
-            None
-        """
-        if sys.stdout.isatty():
-            sys.stdout.write("\033[?25l\033[3J\033[2J\033[H")
-            sys.stdout.flush()
-        else:
-            import os
-            os.system("cls" if sys.platform == "win32" else "clear")
-
-    @staticmethod
-    def _hide_cursor() -> None:
-        """Hide the terminal cursor to prevent flicker during rendering.
-
-        Returns:
-            None
-        """
-        sys.stdout.write("\033[?25l")
-        sys.stdout.flush()
-
-    @staticmethod
-    def _show_cursor() -> None:
-        """Restore the terminal cursor visibility.
-
-        Returns:
-            None
-        """
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()

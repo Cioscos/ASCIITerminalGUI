@@ -20,23 +20,25 @@ class KeyCode(Enum):
     UNKNOWN = auto()
 
 
-def _decode_byte(raw: bytes | int | str) -> str:
-    """Normalise a raw keyboard byte to a single character string.
-
-    Args:
-        raw: A byte, integer, or string from the input buffer.
-
-    Returns:
-        A single decoded character string.
-    """
-    if isinstance(raw, bytes):
-        return raw.decode("latin-1", errors="ignore")
-    if isinstance(raw, int):
-        try:
-            return chr(raw)
-        except ValueError:
-            return ""
-    return str(raw)
+_COMMON_KEYS: dict[str, KeyCode] = {
+    "\r": KeyCode.ENTER,
+    "\n": KeyCode.ENTER,
+    "\x1b": KeyCode.ESC,
+    "\x03": KeyCode.CTRL_C,
+}
+_WINDOWS_EXTENDED_PREFIXES = ("\x00", "\xe0")
+_WINDOWS_ARROWS: dict[str, KeyCode] = {
+    "H": KeyCode.UP,
+    "P": KeyCode.DOWN,
+    "M": KeyCode.RIGHT,
+    "K": KeyCode.LEFT,
+}
+_POSIX_ARROWS: dict[str, KeyCode] = {
+    "A": KeyCode.UP,
+    "B": KeyCode.DOWN,
+    "C": KeyCode.RIGHT,
+    "D": KeyCode.LEFT,
+}
 
 
 class KeyboardInput:
@@ -144,9 +146,13 @@ class KeyboardInput:
         while self._running:
             if msvcrt.kbhit():
                 raw = msvcrt.getch()
-                decoded = _decode_byte(raw)
+                # The second byte of an extended key is already queued:
+                # enqueue both atomically so the parser never has to wait.
+                if raw in (b"\x00", b"\xe0") and msvcrt.kbhit():
+                    raw += msvcrt.getch()
+                decoded = raw.decode("latin-1")
                 with self._lock:
-                    self._key_buffer.append(decoded)
+                    self._key_buffer.extend(decoded)
             else:
                 time.sleep(0.01)
 
@@ -184,36 +190,13 @@ class KeyboardInput:
         Returns:
             The matching :class:`KeyCode`.
         """
-        if char in ("\x00", "\xe0"):
-            return self._read_windows_extended()
-        if char in ("\r", "\n"):
-            return KeyCode.ENTER
-        if char == "\x1b":
-            return KeyCode.ESC
-        if char == "\x03":
-            return KeyCode.CTRL_C
-        return KeyCode.UNKNOWN
-
-    def _read_windows_extended(self) -> KeyCode:
-        """Read the second byte of a Windows extended key sequence.
-
-        Returns:
-            The matching :class:`KeyCode`.
-        """
-        _WINDOWS_MAP: dict[str, KeyCode] = {
-            "H": KeyCode.UP,
-            "P": KeyCode.DOWN,
-            "M": KeyCode.RIGHT,
-            "K": KeyCode.LEFT,
-        }
-        deadline = time.monotonic() + self.ESC_TIMEOUT
-        while time.monotonic() < deadline:
-            with self._lock:
-                if self._key_buffer:
-                    second = self._key_buffer.popleft()
-                    return _WINDOWS_MAP.get(second, KeyCode.UNKNOWN)
-            time.sleep(0.001)
-        return KeyCode.UNKNOWN
+        if char not in _WINDOWS_EXTENDED_PREFIXES:
+            return _COMMON_KEYS.get(char, KeyCode.UNKNOWN)
+        with self._lock:
+            if not self._key_buffer:
+                return KeyCode.UNKNOWN
+            second = self._key_buffer.popleft()
+        return _WINDOWS_ARROWS.get(second, KeyCode.UNKNOWN)
 
     def _parse_posix_key(self, char: str) -> KeyCode:
         """Parse a POSIX key, handling multi-byte ESC sequences.
@@ -224,41 +207,28 @@ class KeyboardInput:
         Returns:
             The matching :class:`KeyCode`.
         """
-        if char in ("\r", "\n"):
-            return KeyCode.ENTER
-        if char == "\x03":
-            return KeyCode.CTRL_C
         if char != "\x1b":
-            return KeyCode.UNKNOWN
+            return _COMMON_KEYS.get(char, KeyCode.UNKNOWN)
 
         # Attempt to read the rest of the escape sequence.
-        prefix, arrow = self._drain_escape_sequence()
-        if prefix in ("[", "O") and arrow is not None:
-            _POSIX_MAP: dict[str, KeyCode] = {
-                "A": KeyCode.UP,
-                "B": KeyCode.DOWN,
-                "C": KeyCode.RIGHT,
-                "D": KeyCode.LEFT,
-            }
-            return _POSIX_MAP.get(arrow, KeyCode.UNKNOWN)
-        return KeyCode.ESC
+        arrow = self._drain_escape_sequence()
+        if arrow is None:
+            return KeyCode.ESC
+        return _POSIX_ARROWS.get(arrow, KeyCode.UNKNOWN)
 
-    def _drain_escape_sequence(self) -> tuple[str | None, str | None]:
+    def _drain_escape_sequence(self) -> str | None:
         """Wait briefly for the remainder of a CSI/SS3 escape sequence.
 
         Returns:
-            A tuple ``(prefix, arrow_char)`` where *prefix* is ``[`` or
-            ``O``, and *arrow_char* is the final letter.  Both are ``None``
-            if the timeout expires without a complete sequence.
+            The final letter of the sequence (the character after the
+            ``[`` or ``O`` prefix), or ``None`` if the timeout expires
+            without a complete sequence.
         """
         deadline = time.monotonic() + self.ESC_TIMEOUT
-        prefix: str | None = None
-        arrow: str | None = None
         while time.monotonic() < deadline:
             with self._lock:
                 if len(self._key_buffer) >= 2 and self._key_buffer[0] in ("[", "O"):
-                    prefix = self._key_buffer.popleft()
-                    arrow = self._key_buffer.popleft()
-                    return prefix, arrow
+                    self._key_buffer.popleft()
+                    return self._key_buffer.popleft()
             time.sleep(0.001)
-        return prefix, arrow
+        return None

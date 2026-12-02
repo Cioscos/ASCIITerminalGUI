@@ -123,8 +123,7 @@ class PageModel(BaseModel):
         Returns:
             None
         """
-        if self.entries:
-            self.selected_index = (self.selected_index - 1) % len(self.entries)
+        self._move(-1)
 
     def move_down(self) -> None:
         """Move the selection index down, wrapping around.
@@ -132,8 +131,19 @@ class PageModel(BaseModel):
         Returns:
             None
         """
+        self._move(1)
+
+    def _move(self, delta: int) -> None:
+        """Shift the selection index by *delta*, wrapping around.
+
+        Args:
+            delta: Number of positions to move (negative moves up).
+
+        Returns:
+            None
+        """
         if self.entries:
-            self.selected_index = (self.selected_index + 1) % len(self.entries)
+            self.selected_index = (self.selected_index + delta) % len(self.entries)
 
     @property
     def selected_entry(self) -> EntryModel | None:
@@ -147,6 +157,13 @@ class PageModel(BaseModel):
         return None
 
 
+DEFAULT_THEME_COLOR = "\033[96m"
+DEFAULT_SELECTED_BG = "\033[106m"
+DEFAULT_SELECTED_FG = "\033[30m"
+DEFAULT_MIN_WIDTH = 40
+DEFAULT_MIN_HEIGHT = 10
+
+
 class MenuTheme(BaseModel):
     """Visual theme configuration for the terminal menu.
 
@@ -158,8 +175,8 @@ class MenuTheme(BaseModel):
         min_height:   Minimum menu height in lines.
     """
 
-    theme_color: str = Field(default="\033[96m")
-    selected_bg: str = Field(default="\033[106m")
-    selected_fg: str = Field(default="\033[30m")
-    min_width: int = Field(default=40, ge=20)
-    min_height: int = Field(default=10, ge=5)
+    theme_color: str = Field(default=DEFAULT_THEME_COLOR)
+    selected_bg: str = Field(default=DEFAULT_SELECTED_BG)
+    selected_fg: str = Field(default=DEFAULT_SELECTED_FG)
+    min_width: int = Field(default=DEFAULT_MIN_WIDTH, ge=20)
+    min_height: int = Field(default=DEFAULT_MIN_HEIGHT, ge=5)

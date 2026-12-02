@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asciiterminalgui"
-version = "2.0.0"
+dynamic = ["version"]
 description = "A Python library for building interactive terminal menus with keyboard navigation."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,6 +28,9 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/Cioscos/ASCIITerminalGUI"
 Repository = "https://github.com/Cioscos/ASCIITerminalGUI"
+
+[tool.setuptools.dynamic]
+version = { attr = "asciiterminalgui.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["."]

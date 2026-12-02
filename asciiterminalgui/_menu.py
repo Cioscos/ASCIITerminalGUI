@@ -15,7 +15,16 @@ from ._exceptions import (
     StartPageNotSetError,
 )
 from ._input import KeyCode, KeyboardInput
-from ._models import EntryModel, MenuTheme, PageModel
+from ._models import (
+    DEFAULT_MIN_HEIGHT,
+    DEFAULT_MIN_WIDTH,
+    DEFAULT_SELECTED_BG,
+    DEFAULT_SELECTED_FG,
+    DEFAULT_THEME_COLOR,
+    EntryModel,
+    MenuTheme,
+    PageModel,
+)
 from ._navigation import NavigationController
 from ._renderer import MenuRenderer
 
@@ -47,11 +56,11 @@ class TerminalMenu:
 
     def __init__(
         self,
-        theme_color: str = "\033[96m",
-        selected_bg: str = "\033[106m",
-        selected_fg: str = "\033[30m",
-        min_width: int = 40,
-        min_height: int = 10,
+        theme_color: str = DEFAULT_THEME_COLOR,
+        selected_bg: str = DEFAULT_SELECTED_BG,
+        selected_fg: str = DEFAULT_SELECTED_FG,
+        min_width: int = DEFAULT_MIN_WIDTH,
+        min_height: int = DEFAULT_MIN_HEIGHT,
     ) -> None:
         theme = MenuTheme(
             theme_color=theme_color,
@@ -85,7 +94,7 @@ class TerminalMenu:
         """
         if name in self._pages:
             raise DuplicatePageError(name)
-        page = PageModel(name=name, title=title or name)
+        page = PageModel(name=name, title=title)
         self._pages[name] = page
         return page
 
@@ -183,7 +192,7 @@ class TerminalMenu:
                 raise MenuConfigurationError(
                     f"Page '{page_id}' must be a JSON object."
                 )
-            page = menu.add_page(page_id, page_data.get("title", page_id))
+            page = menu.add_page(page_id, page_data.get("title") or "")
 
             for raw_entry in page_data.get("entries", []):
                 action_key: str | None = raw_entry.get("action")
@@ -263,8 +272,6 @@ class TerminalMenu:
                 case KeyCode.ESC | KeyCode.CTRL_C:
                     if not self._nav.go_back():
                         break
-                case _:
-                    pass  # ignore unrecognised keys
 
     def _wait_for_key(self) -> KeyCode:
         """Poll the keyboard until a recognised key is available.
@@ -294,15 +301,24 @@ class TerminalMenu:
         try:
             next_page = entry.execute()
         except EntryActionError as exc:
-            self._renderer.restore_cursor()
-            print(f"\n Error in '{exc.label}': {exc.cause}")
-            input("Press Enter to continue…")
+            self._pause_with_error(f"Error in '{exc.label}': {exc.cause}")
             return
 
         if next_page:
             try:
                 self._nav.goto(next_page)
             except PageNotFoundError as exc:
-                self._renderer.restore_cursor()
-                print(f"\n Navigation error: {exc}")
-                input("Press Enter to continue…")
+                self._pause_with_error(f"Navigation error: {exc}")
+
+    def _pause_with_error(self, message: str) -> None:
+        """Show *message* and wait for the user to acknowledge it.
+
+        Args:
+            message: The error text to display.
+
+        Returns:
+            None
+        """
+        self._renderer.restore_cursor()
+        print(f"\n {message}")
+        input("Press Enter to continue…")

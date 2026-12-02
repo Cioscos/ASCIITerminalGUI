@@ -5,7 +5,7 @@ Demonstrates programmatic menu creation.
 
 import sys
 import time
-from asciiterminalgui import TerminalMenu, EntryModel
+from asciiterminalgui import TerminalMenu, EntryModel, __version__
 
 
 def example_programmatic():
@@ -17,7 +17,7 @@ def example_programmatic():
 
     def show_info():
         print("\n📚 ASCIITerminalGUI - Libreria TUI Python")
-        print("Versione: 1.0.0")
+        print(f"Versione: {__version__}")
         print("Caratteristiche:")
         print("  • Navigazione con frecce")
         print("  • Supporto multi-pagina")

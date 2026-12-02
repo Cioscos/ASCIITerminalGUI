@@ -39,15 +39,6 @@ class NavigationController:
             return None
         return self._pages.get(self._current)
 
-    @property
-    def can_go_back(self) -> bool:
-        """Whether there is a page to navigate back to.
-
-        Returns:
-            ``True`` if the history stack is non-empty.
-        """
-        return bool(self._history)
-
     # ------------------------------------------------------------------
     # Navigation
     # ------------------------------------------------------------------
@@ -95,16 +86,6 @@ class NavigationController:
             return False
         self._current = self._history.pop()
         return True
-
-    def reset(self) -> None:
-        """Clear history and return to the start page.
-
-        Returns:
-            None
-        """
-        start = self._history[0] if self._history else self._current
-        self._history.clear()
-        self._current = start
 
     # ------------------------------------------------------------------
     # Internal helpers
